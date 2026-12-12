@@ -79,7 +79,7 @@ def seed_history():
     conn.commit()
     cursor.close()
     conn.close()
-    print("✅ 3 weeks ka demo history data PostgreSQL mein insert ho gaya!")
+    print(" 3 weeks ka demo history data PostgreSQL mein insert ho gaya!")
 
 
 if __name__ == "__main__":
