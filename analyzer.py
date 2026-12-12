@@ -1,11 +1,10 @@
-import os
-from dotenv import load_dotenv
 from google import genai
 from pydantic import BaseModel
 
-load_dotenv()
+from config import get_secret
 
-client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+client = genai.Client(api_key=get_secret("GEMINI_API_KEY"))
+
 
 class Product(BaseModel):
     product_name: str
@@ -14,8 +13,10 @@ class Product(BaseModel):
     original_price: float | None = None
     discount_percent: int = 0
 
+
 class ProductList(BaseModel):
     products: list[Product]
+
 
 def extract_products(markdown_text, brand_name):
     prompt = (
@@ -33,9 +34,15 @@ def extract_products(markdown_text, brand_name):
     )
     return response.parsed
 
+
+# Sirf tab chalega jab aap seedha 'python analyzer.py' run karengi
 if __name__ == "__main__":
     from scraper import scrape_competitor
+
     raw_data = scrape_competitor("https://pk.khaadi.com/new-in/")
     extracted = extract_products(raw_data["result"]["markdown_content"], "Khaadi")
     for product in extracted.products:
-        print(f"Product: {product.product_name}, Fabric: {product.fabric}, Current Price: {product.current_price}")
+        print(
+            f"Product: {product.product_name}, Fabric: {product.fabric}, "
+            f"Current Price: {product.current_price}"
+        )
