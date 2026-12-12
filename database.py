@@ -1,10 +1,9 @@
-import os
 from datetime import datetime
-from dotenv import load_dotenv
+
 import psycopg2
 from pydantic import BaseModel
 
-load_dotenv()
+from config import get_secret
 
 
 class Product(BaseModel):
@@ -17,11 +16,12 @@ class Product(BaseModel):
 
 def get_connection():
     return psycopg2.connect(
-        host=os.getenv("DB_HOST", "localhost"),
-        database=os.getenv("DB_NAME", "marketwatch"),
-        user=os.getenv("DB_USER", "postgres"),
-        password=os.getenv("DB_PASSWORD"),
-        port=os.getenv("DB_PORT", "5432"),
+        host=get_secret("DB_HOST", "localhost"),
+        database=get_secret("DB_NAME", "marketwatch"),
+        user=get_secret("DB_USER", "postgres"),
+        password=get_secret("DB_PASSWORD"),
+        port=get_secret("DB_PORT", "5432"),
+        sslmode=get_secret("DB_SSLMODE", "prefer"),
     )
 
 
@@ -101,6 +101,7 @@ def save_and_compare(brand: str, product: Product):
     }
 
 
+# Dropdown ke liye saare unique products nikalna
 def get_tracked_products():
     conn = get_connection()
     cursor = conn.cursor()
@@ -111,6 +112,7 @@ def get_tracked_products():
     return rows
 
 
+# Line chart ke liye kisi aik product ki history nikalna
 def get_product_history(brand: str, product_name: str):
     conn = get_connection()
     cursor = conn.cursor()
@@ -129,6 +131,7 @@ def get_product_history(brand: str, product_name: str):
     return rows
 
 
+# Optional Helper: Hackathon demo mein purani dates ka data dalne ke liye
 def seed_demo_history():
     conn = get_connection()
     cursor = conn.cursor()
