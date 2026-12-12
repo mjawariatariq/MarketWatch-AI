@@ -1,9 +1,10 @@
+import os
 from datetime import datetime
-
+from dotenv import load_dotenv
 import psycopg2
 from pydantic import BaseModel
 
-from config import get_secret
+load_dotenv()
 
 
 class Product(BaseModel):
@@ -15,13 +16,15 @@ class Product(BaseModel):
 
 
 def get_connection():
+    url = os.getenv("DATABASE_URL")
+    if url:
+        return psycopg2.connect(url)
     return psycopg2.connect(
-        host=get_secret("DB_HOST", "localhost"),
-        database=get_secret("DB_NAME", "marketwatch"),
-        user=get_secret("DB_USER", "postgres"),
-        password=get_secret("DB_PASSWORD"),
-        port=get_secret("DB_PORT", "5432"),
-        sslmode=get_secret("DB_SSLMODE", "prefer"),
+        host=os.getenv("DB_HOST", "localhost"),
+        database=os.getenv("DB_NAME", "marketwatch"),
+        user=os.getenv("DB_USER", "postgres"),
+        password=os.getenv("DB_PASSWORD"),
+        port=os.getenv("DB_PORT", "5432"),
     )
 
 
@@ -45,7 +48,7 @@ def init_db():
     conn.commit()
     cursor.close()
     conn.close()
-    print("PostgreSQL table 'price_history' ready hai!")
+    print("PostgreSQL table 'price_history' is ready.")
 
 
 def save_and_compare(brand: str, product: Product):
@@ -94,6 +97,7 @@ def save_and_compare(brand: str, product: Product):
         "brand": brand,
         "product_name": product.product_name,
         "fabric": product.fabric,
+        "category": getattr(product, "category", "Other"),
         "old_price": old_price,
         "new_price": product.current_price,
         "discount_percent": product.discount_percent,
@@ -101,7 +105,6 @@ def save_and_compare(brand: str, product: Product):
     }
 
 
-# Dropdown ke liye saare unique products nikalna
 def get_tracked_products():
     conn = get_connection()
     cursor = conn.cursor()
@@ -112,7 +115,6 @@ def get_tracked_products():
     return rows
 
 
-# Line chart ke liye kisi aik product ki history nikalna
 def get_product_history(brand: str, product_name: str):
     conn = get_connection()
     cursor = conn.cursor()
@@ -131,54 +133,15 @@ def get_product_history(brand: str, product_name: str):
     return rows
 
 
-# Optional Helper: Hackathon demo mein purani dates ka data dalne ke liye
-def seed_demo_history():
+def clear_history():
+    """Delete all saved price history (manual maintenance only)."""
     conn = get_connection()
     cursor = conn.cursor()
-    demo_records = [
-        (
-            "Khaadi",
-            "Embroidered Lawn Suit",
-            "Lawn",
-            6000.0,
-            6000.0,
-            0,
-            "2026-11-28 10:00",
-        ),
-        (
-            "Khaadi",
-            "Embroidered Lawn Suit",
-            "Lawn",
-            5400.0,
-            6000.0,
-            10,
-            "2026-12-05 10:00",
-        ),
-        (
-            "Khaadi",
-            "Embroidered Lawn Suit",
-            "Lawn",
-            4800.0,
-            6000.0,
-            20,
-            "2026-12-12 10:00",
-        ),
-    ]
-    cursor.executemany(
-        """
-        INSERT INTO price_history 
-        (brand, product_name, fabric, price, original_price, discount_percent, scraped_at) 
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
-        """,
-        demo_records,
-    )
+    cursor.execute("TRUNCATE TABLE price_history RESTART IDENTITY")
     conn.commit()
     cursor.close()
     conn.close()
-    print("Demo historical records insert ho gaye!")
 
 
 if __name__ == "__main__":
     init_db()
-    # Agar demo chart test karna ho to neeche wali line uncomment kar ke ek baar run karein:
-    # seed_demo_history()
