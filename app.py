@@ -1,6 +1,18 @@
+"""
+MarketWatch AI — Multi-Brand Competitor Intelligence Dashboard
+Run with:  streamlit run app.py
+"""
+
+from datetime import datetime
+
 import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+
 from analyzer import extract_products
 from database import (
+    get_connection,
     get_product_history,
     get_tracked_products,
     init_db,
@@ -8,186 +20,490 @@ from database import (
 )
 from insights import generate_insights, simulate_price
 from scraper import scrape_competitor
-import streamlit as st
 
-st.set_page_config(page_title="MarketWatch AI", page_icon="📊", layout="wide")
-
-# 2. Header
-st.title("📊 MarketWatch AI — Multi-Brand Competitor Intelligence")
-st.markdown(
-    "Real-time multi-competitor price tracking, PostgreSQL history comparison, and Gemini AI strategy."
+st.set_page_config(
+    page_title="MarketWatch AI",
+    page_icon="📊",
+    layout="wide",
+    initial_sidebar_state="expanded",
 )
 
-# 3. Competitor Brand URLs
 BRAND_URLS = {
     "Khaadi": "https://pk.khaadi.com/new-in/",
     "Sapphire": "https://pk.sapphireonline.pk/collections/woman",
     "Limelight": "https://www.limelight.pk/collections/women",
 }
+FABRICS = ["Lawn", "Light Khaddar", "Jacquard", "Cotton Dobby", "Crepe"]
 
-# 4. Sidebar Controls
+ACCENT = "#7C5CFF"
+TEAL = "#2DD4BF"
+AMBER = "#F59E0B"
+RED = "#EF4444"
+GREEN = "#22C55E"
+BRAND_COLORS = px.colors.qualitative.Vivid
+
+st.markdown(
+    """
+<style>
+    .block-container {padding-top: 1.5rem; padding-bottom: 3rem; max-width: 1400px;}
+    #MainMenu, footer {visibility: hidden;}
+
+    .hero {
+        background: linear-gradient(120deg, #4C2FD6 0%, #7C5CFF 45%, #2DD4BF 100%);
+        border-radius: 18px; padding: 2rem 2.2rem; margin-bottom: 1.4rem;
+        box-shadow: 0 10px 40px rgba(124, 92, 255, 0.25);
+    }
+    .hero h1 {margin: 0; font-size: 2.2rem; font-weight: 800; color: #fff; letter-spacing: -0.5px;}
+    .hero p {margin: 0.5rem 0 0 0; font-size: 1.02rem; color: rgba(255,255,255,0.88);}
+    .pill {
+        display: inline-block; padding: 3px 12px; margin: 14px 8px 0 0; font-size: 0.78rem;
+        border-radius: 999px; background: rgba(255,255,255,0.18); color: #fff; font-weight: 600;
+    }
+
+    .kpi {
+        background: #161B26; border: 1px solid #232A3B; border-radius: 14px;
+        padding: 1.05rem 1.2rem; height: 100%;
+    }
+    .kpi-label {font-size: 0.78rem; text-transform: uppercase; letter-spacing: 1px; color: #8B93A7; font-weight: 600;}
+    .kpi-value {font-size: 1.85rem; font-weight: 800; color: #F3F5FA; margin-top: 4px;}
+    .kpi-sub {font-size: 0.8rem; color: #8B93A7; margin-top: 2px;}
+
+    .alert-drop {
+        background: linear-gradient(90deg, rgba(239,68,68,0.18), rgba(239,68,68,0.05));
+        border: 1px solid rgba(239,68,68,0.55); border-left: 5px solid #EF4444;
+        border-radius: 12px; padding: 0.95rem 1.2rem; margin-bottom: 1.2rem; color: #FECACA;
+    }
+    .alert-drop b {color: #fff;}
+
+    .step {
+        background: #161B26; border: 1px solid #232A3B; border-radius: 14px;
+        padding: 1.3rem; height: 100%;
+    }
+    .step .num {
+        display:inline-block; width: 32px; height: 32px; line-height: 32px; text-align:center;
+        border-radius: 50%; background: #7C5CFF; color: #fff; font-weight: 700; margin-bottom: 10px;
+    }
+    .step h4 {margin: 0 0 6px 0; color: #F3F5FA;}
+    .step p {margin: 0; color: #8B93A7; font-size: 0.92rem;}
+
+    .section-title {font-size: 1.15rem; font-weight: 700; margin: 0.4rem 0 0.6rem 0; color: #F3F5FA;}
+    .verdict-box {
+        background: #161B26; border: 1px solid #232A3B; border-left: 5px solid #7C5CFF;
+        border-radius: 12px; padding: 1rem 1.2rem;
+    }
+
+    div[data-testid="stTabs"] button[role="tab"] {font-weight: 600; font-size: 0.98rem;}
+    section[data-testid="stSidebar"] {border-right: 1px solid #232A3B;}
+    .stButton > button[kind="primary"] {
+        background: linear-gradient(90deg, #7C5CFF, #4C2FD6); border: none; font-weight: 700;
+    }
+</style>
+""",
+    unsafe_allow_html=True,
+)
+
+
+def kpi_card(label: str, value: str, sub: str = "", accent: str = ACCENT) -> str:
+    return (
+        f'<div class="kpi" style="border-top:3px solid {accent}">'
+        f'<div class="kpi-label">{label}</div>'
+        f'<div class="kpi-value">{value}</div>'
+        f'<div class="kpi-sub">{sub}</div></div>'
+    )
+
+
+def style_fig(fig: go.Figure, height: int = 380) -> go.Figure:
+    fig.update_layout(
+        template="plotly_dark",
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        height=height,
+        margin=dict(l=10, r=10, t=40, b=10),
+        font=dict(family="sans-serif", size=13),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+    )
+    fig.update_xaxes(showgrid=False)
+    fig.update_yaxes(gridcolor="rgba(255,255,255,0.07)")
+    return fig
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def db_is_online() -> bool:
+    try:
+        conn = get_connection()
+        conn.close()
+        return True
+    except Exception:
+        return False
+
+
+def run_pipeline(selected_brands: list[str]) -> tuple[list[dict], list[str]]:
+    """Scrape -> extract -> store/compare for each selected brand."""
+    results, log = [], []
+    init_db()
+
+    with st.status("Running market analysis…", expanded=True) as status:
+        progress = st.progress(0.0)
+        for i, brand in enumerate(selected_brands):
+            st.write(f"🔎 **{brand}** — scraping product page")
+            raw = scrape_competitor(BRAND_URLS[brand])
+            markdown = (raw or {}).get("result", {}).get("markdown_content")
+
+            if not markdown:
+                log.append(f"{brand}: scraping failed. Check the URL or your Olostep key.")
+                st.write(f"❌ {brand}: scraping failed")
+                progress.progress((i + 1) / len(selected_brands))
+                continue
+
+            st.write(f"🧠 **{brand}** — extracting products with Gemini")
+            extracted = extract_products(markdown, brand)
+            products = getattr(extracted, "products", None)
+
+            if not products:
+                log.append(f"{brand}: no products could be extracted from the page.")
+                st.write(f"⚠️ {brand}: no products extracted")
+            else:
+                for product in products:
+                    results.append(save_and_compare(brand, product))
+                st.write(f"✅ {brand}: {len(products)} products stored")
+            progress.progress((i + 1) / len(selected_brands))
+
+        if results:
+            st.write("🤖 Generating AI strategy…")
+            status.update(label="Analysis complete", state="complete", expanded=False)
+        else:
+            status.update(label="Analysis finished with no data", state="error")
+    return results, log
+
+
+
+for key, default in {
+    "market_data": [],
+    "advice": None,
+    "last_run": None,
+    "run_log": [],
+    "my_brand": "Alkaram Studio",
+}.items():
+    st.session_state.setdefault(key, default)
+
+
 with st.sidebar:
-    st.header("⚙️ Settings")
-    my_brand = st.text_input("Your Brand Name", value="Alkaram Studio")
+    st.markdown("### 📊 MarketWatch AI")
+    st.caption("Competitor intelligence for fashion retail")
+    st.divider()
 
+    my_brand = st.text_input("Your brand", value=st.session_state["my_brand"])
     selected_brands = st.multiselect(
-        "Select Competitors",
+        "Competitors to track",
         options=list(BRAND_URLS.keys()),
         default=["Khaadi", "Sapphire"],
     )
+    analyze_btn = st.button("🔍 Start Analysis", type="primary", use_container_width=True)
 
-    analyze_btn = st.button(
-        "🔍 Start Analysis", type="primary", use_container_width=True
+    st.divider()
+    online = db_is_online()
+    st.markdown(
+        f"**Database:** {'🟢 Connected' if online else '🔴 Offline'}  \n"
+        f"**AI Engine:** 🟢 Gemini  \n"
+        f"**Scraper:** 🟢 Olostep"
     )
+    if st.session_state["last_run"]:
+        st.caption(f"Last analysis: {st.session_state['last_run']}")
 
-# 5. Main Pipeline Execution (On Button Click)
+
 if analyze_btn:
+    st.session_state["my_brand"] = my_brand
     if not selected_brands:
-        st.warning("Kam az kam aik competitor brand select karein!")
+        st.sidebar.warning("Please select at least one competitor.")
     else:
         try:
-            init_db()
-            all_results = []
+            results, log = run_pipeline(selected_brands)
+            st.session_state["market_data"] = results
+            st.session_state["run_log"] = log
+            st.session_state["advice"] = None
+            if results:
+                st.session_state["advice"] = generate_insights(results, my_brand)
+                st.session_state["last_run"] = datetime.now().strftime("%d %b %Y, %H:%M")
+        except Exception as exc:
+            st.error(f"The pipeline encountered an error: {exc}")
 
-            for brand in selected_brands:
-                url = BRAND_URLS[brand]
+data = st.session_state["market_data"]
+df = pd.DataFrame(data) if data else pd.DataFrame()
 
-                with st.spinner(f"Scraping & Analyzing {brand}..."):
-                    raw_data = scrape_competitor(url)
-
-                    if raw_data and raw_data.get("result", {}).get(
-                        "markdown_content"
-                    ):
-                        markdown = raw_data["result"]["markdown_content"]
-                        extracted = extract_products(markdown, brand)
-
-                        if extracted and getattr(extracted, "products", None):
-                            for product in extracted.products:
-                                comp = save_and_compare(brand, product)
-                                all_results.append(comp)
-                        else:
-                            st.warning(
-                                f"{brand} ke page se koi product extract nahi ho saka."
-                            )
-                    else:
-                        st.error(
-                            f"{brand} ka data scrape nahi ho saka. URL check karein."
-                        )
-
-            if all_results:
-                # Session state mein save karein taake simulator button par data gayab na ho
-                st.session_state["market_data"] = all_results
-
-                st.success(
-                    f"Total {len(all_results)} products ({len(selected_brands)} brands se) successfully analyze ho gaye!"
-                )
-                df = pd.DataFrame(all_results)
-
-                # Feature 1: Red Price-Drop Alert Banner
-                drops = df[df["change_percent"] < 0]
-                if not drops.empty:
-                    biggest_drop = drops.loc[drops["change_percent"].idxmin()]
-                    st.error(
-                        f"🚨 PRICE DROP ALERT: {len(drops)} product(s) par price kam hui hai! "
-                        f"Sab se bara drop: {biggest_drop['brand']} ka '{biggest_drop['product_name']}' "
-                        f"({biggest_drop['change_percent']}% kam ho kar {biggest_drop['new_price']} par aa gaya)."
-                    )
-
-                # KPI Cards
-                col1, col2, col3 = st.columns(3)
-                col1.metric("Total Products Tracked", len(df))
-                col2.metric(
-                    "Overall Average Price (PKR)",
-                    f"{df['new_price'].mean():,.2f}",
-                )
-                col3.metric(
-                    "Price Drops Found", len(df[df["change_percent"] < 0])
-                )
-
-                st.divider()
-
-                # Brand-wise Average Price Comparison Chart
-                st.subheader("📊 Brand-wise Average Price Comparison")
-                brand_avg = df.groupby("brand")["new_price"].mean()
-                st.bar_chart(brand_avg)
-
-                # Multi-Brand Comparison Table
-                st.subheader("📋 Multi-Brand Price Comparison Table")
-                st.dataframe(df, use_container_width=True)
-
-                # Product-wise Old vs New Price Chart
-                st.subheader("📈 Product-wise Old vs. New Price Chart")
-                chart_df = df.set_index("product_name")[
-                    ["old_price", "new_price"]
-                ]
-                st.bar_chart(chart_df)
-
-                st.divider()
-
-                # Gemini AI Strategic Recommendations
-                st.subheader("🤖 Gemini AI Multi-Brand Strategy")
-                advice = generate_insights(all_results, my_brand)
-                st.info(advice)
-            else:
-                st.warning(
-                    "Kisi bhi selected brand se valid products nahi mil sake."
-                )
-
-        except Exception as e:
-            st.error(f"Pipeline mein error aa gaya: {e}")
-
-# 6. Feature 2: What-If Price Simulator Section (Always Visible)
-st.divider()
-st.subheader("🎯 Test Your Product Price (What-If Simulator)")
-
-sim_col1, sim_col2, sim_col3 = st.columns(3)
-sim_name = sim_col1.text_input(
-    "Your Product Name", value="3-Piece Embroidered Lawn"
-)
-sim_fabric = sim_col2.selectbox(
-    "Fabric", ["Lawn", "Light Khaddar", "Jacquard", "Cotton Dobby", "Crepe"]
-)
-sim_price = sim_col3.number_input(
-    "Your Proposed Price", min_value=1.0, value=4500.0, step=100.0
+st.markdown(
+    """
+<div class="hero">
+    <h1>📊 MarketWatch AI</h1>
+    <p>Real-time multi-competitor price tracking, historical comparison and AI-driven pricing strategy.</p>
+    <span class="pill">Olostep Scraping</span>
+    <span class="pill">Gemini Extraction</span>
+    <span class="pill">PostgreSQL History</span>
+    <span class="pill">What-If Simulator</span>
+</div>
+""",
+    unsafe_allow_html=True,
 )
 
-if st.button("💡 Check Market Fit"):
-    saved_data = st.session_state.get("market_data", [])
-    with st.spinner("Gemini aapki price test kar raha hai..."):
-        verdict = simulate_price(
-            my_brand, sim_name, sim_fabric, sim_price, saved_data
-        )
-        st.success(verdict)
+for msg in st.session_state["run_log"]:
+    st.warning(msg)
 
-# 7. Historical Price Trend Section (Always Visible)
-st.divider()
-st.subheader("📈 Historical Price Trend")
+tab_overview, tab_data, tab_ai, tab_sim, tab_hist = st.tabs(
+    ["🏠 Overview", "📋 Market Data", "🤖 AI Strategy", "🎯 Price Simulator", "📈 Price History"]
+)
 
-try:
-    init_db()
-    tracked = get_tracked_products()
 
-    if tracked:
-        options = {
-            f"{brand} — {name}": (brand, name) for brand, name in tracked
-        }
-        selected_label = st.selectbox(
-            "Select Product to View Price History", list(options.keys())
-        )
-
-        brand_name, prod_name = options[selected_label]
-        history_rows = get_product_history(brand_name, prod_name)
-
-        if len(history_rows) > 1:
-            hist_df = pd.DataFrame(history_rows, columns=["Date", "Price"])
-            st.line_chart(hist_df.set_index("Date")["Price"])
-        else:
-            st.info(
-                "Is product ka abhi sirf 1 record hai. Trend dekhne ke liye dobara scrape karein."
+with tab_overview:
+    if df.empty:
+        st.markdown('<div class="section-title">How it works</div>', unsafe_allow_html=True)
+        c1, c2, c3, c4 = st.columns(4)
+        steps = [
+            ("1", "Select", "Choose your brand and the competitors you want to track from the sidebar."),
+            ("2", "Scrape", "Product pages are scraped and converted into clean markdown."),
+            ("3", "Extract", "Gemini turns raw content into structured product and price data."),
+            ("4", "Decide", "Compare against history, spot price drops and get AI strategy."),
+        ]
+        for col, (num, title, text) in zip((c1, c2, c3, c4), steps):
+            col.markdown(
+                f'<div class="step"><div class="num">{num}</div><h4>{title}</h4><p>{text}</p></div>',
+                unsafe_allow_html=True,
             )
+        st.info("Click **Start Analysis** in the sidebar to begin.")
     else:
-        st.info(
-            "Database mein abhi koi tracked product nahi hai. Pehle upar se analysis run karein."
+        drops = df[df["change_percent"] < 0]
+        if not drops.empty:
+            big = drops.loc[drops["change_percent"].idxmin()]
+            st.markdown(
+                f'<div class="alert-drop">🚨 <b>Price drop alert:</b> {len(drops)} product(s) became cheaper. '
+                f'Largest drop: <b>{big["brand"]}</b> — “{big["product_name"]}” '
+                f'({big["change_percent"]}%, now PKR {big["new_price"]:,.0f}).</div>',
+                unsafe_allow_html=True,
+            )
+
+        k1, k2, k3, k4 = st.columns(4)
+        k1.markdown(
+            kpi_card("Products tracked", f"{len(df)}", f"{df['brand'].nunique()} brands"),
+            unsafe_allow_html=True,
         )
-except Exception as e:
-    st.error(f"History load karne mein masla aaya: {e}")
+        k2.markdown(
+            kpi_card("Average price", f"PKR {df['new_price'].mean():,.0f}", "across all brands", TEAL),
+            unsafe_allow_html=True,
+        )
+        k3.markdown(
+            kpi_card("Price drops", f"{len(drops)}", "vs. previous scrape", RED),
+            unsafe_allow_html=True,
+        )
+        k4.markdown(
+            kpi_card("Average discount", f"{df['discount_percent'].mean():.1f}%", "currently offered", AMBER),
+            unsafe_allow_html=True,
+        )
+
+        st.write("")
+        left, right = st.columns(2)
+
+        with left:
+            brand_avg = df.groupby("brand", as_index=False)["new_price"].mean()
+            fig = px.bar(
+                brand_avg, x="brand", y="new_price", color="brand", text_auto=",.0f",
+                title="Average price by brand (PKR)", color_discrete_sequence=BRAND_COLORS,
+            )
+            fig.update_traces(textposition="outside")
+            fig.update_layout(showlegend=False, xaxis_title=None, yaxis_title=None)
+            st.plotly_chart(style_fig(fig), use_container_width=True)
+
+        with right:
+            fabric_counts = df["fabric"].value_counts().reset_index()
+            fabric_counts.columns = ["fabric", "count"]
+            fig = px.pie(
+                fabric_counts, names="fabric", values="count", hole=0.55,
+                title="Fabric distribution", color_discrete_sequence=BRAND_COLORS,
+            )
+            st.plotly_chart(style_fig(fig), use_container_width=True)
+
+        left, right = st.columns(2)
+        with left:
+            fig = px.box(
+                df, x="brand", y="new_price", color="brand", points="all",
+                title="Price spread by brand", color_discrete_sequence=BRAND_COLORS,
+            )
+            fig.update_layout(showlegend=False, xaxis_title=None, yaxis_title="PKR")
+            st.plotly_chart(style_fig(fig), use_container_width=True)
+
+        with right:
+            movers = df[df["change_percent"] != 0].sort_values("change_percent")
+            if movers.empty:
+                st.markdown('<div class="section-title">Price movements</div>', unsafe_allow_html=True)
+                st.info("No price changes detected yet. Run the analysis again later to see movements.")
+            else:
+                movers = movers.assign(
+                    label=movers["brand"] + " — " + movers["product_name"].str.slice(0, 28)
+                )
+                fig = px.bar(
+                    movers, x="change_percent", y="label", orientation="h",
+                    color=movers["change_percent"] < 0,
+                    color_discrete_map={True: RED, False: GREEN},
+                    title="Price change vs. previous scrape (%)",
+                )
+                fig.update_layout(showlegend=False, xaxis_title=None, yaxis_title=None)
+                st.plotly_chart(style_fig(fig), use_container_width=True)
+
+
+with tab_data:
+    if df.empty:
+        st.info("No market data yet. Run an analysis from the sidebar.")
+    else:
+        f1, f2, f3 = st.columns([2, 2, 1])
+        brand_filter = f1.multiselect("Brand", sorted(df["brand"].unique()), default=sorted(df["brand"].unique()))
+        fabric_filter = f2.multiselect("Fabric", sorted(df["fabric"].unique()), default=sorted(df["fabric"].unique()))
+        only_drops = f3.toggle("Price drops only", value=False)
+
+        view = df[df["brand"].isin(brand_filter) & df["fabric"].isin(fabric_filter)]
+        if only_drops:
+            view = view[view["change_percent"] < 0]
+
+        st.dataframe(
+            view,
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "brand": "Brand",
+                "product_name": "Product",
+                "fabric": "Fabric",
+                "old_price": st.column_config.NumberColumn("Old price", format="PKR %.0f"),
+                "new_price": st.column_config.NumberColumn("New price", format="PKR %.0f"),
+                "discount_percent": st.column_config.NumberColumn("Discount", format="%d%%"),
+                "change_percent": st.column_config.NumberColumn("Change", format="%.1f%%"),
+            },
+        )
+        st.download_button(
+            "⬇️ Download CSV",
+            data=view.to_csv(index=False).encode("utf-8"),
+            file_name="marketwatch_data.csv",
+            mime="text/csv",
+        )
+
+        top = view.sort_values("new_price", ascending=False).head(20)
+        if not top.empty:
+            fig = go.Figure()
+            fig.add_bar(x=top["product_name"], y=top["old_price"], name="Old price", marker_color="#64748B")
+            fig.add_bar(x=top["product_name"], y=top["new_price"], name="New price", marker_color=ACCENT)
+            fig.update_layout(barmode="group", title="Old vs. new price (top 20 by price)", xaxis_tickangle=-35)
+            st.plotly_chart(style_fig(fig, 420), use_container_width=True)
+
+
+with tab_ai:
+    if not st.session_state["advice"]:
+        st.info("Run an analysis to generate AI strategy recommendations.")
+    else:
+        st.markdown(
+            f'<div class="section-title">Strategy for {st.session_state["my_brand"]}</div>',
+            unsafe_allow_html=True,
+        )
+        with st.container(border=True):
+            st.markdown(st.session_state["advice"])
+        st.download_button(
+            "⬇️ Download strategy (TXT)",
+            data=st.session_state["advice"],
+            file_name="marketwatch_strategy.txt",
+        )
+
+
+with tab_sim:
+    st.markdown('<div class="section-title">What-If Price Simulator</div>', unsafe_allow_html=True)
+    st.caption("Test a proposed price against the live competitor market before launch.")
+
+    c1, c2, c3 = st.columns(3)
+    sim_name = c1.text_input("Product name", value="3-Piece Embroidered Lawn")
+    sim_fabric = c2.selectbox("Fabric", FABRICS)
+    sim_price = c3.number_input("Proposed price (PKR)", min_value=1.0, value=4500.0, step=100.0)
+
+    if st.button("💡 Check Market Fit", type="primary"):
+        with st.spinner("Analyzing market position…"):
+            verdict = simulate_price(
+                st.session_state["my_brand"], sim_name, sim_fabric, sim_price, data
+            )
+
+        if df.empty:
+            st.warning("No live competitor data loaded. Run an analysis first for an accurate comparison.")
+        else:
+            same = df[df["fabric"].str.lower() == sim_fabric.lower()]
+            pool = same if len(same) >= 2 else df
+            prices = pool["new_price"]
+            low, q1, avg, q3, high = prices.min(), prices.quantile(0.25), prices.mean(), prices.quantile(0.75), prices.max()
+            axis_max = max(high, sim_price) * 1.15
+
+            g1, g2 = st.columns([3, 2])
+            with g1:
+                fig = go.Figure(
+                    go.Indicator(
+                        mode="gauge+number+delta",
+                        value=sim_price,
+                        number={"prefix": "PKR ", "valueformat": ",.0f"},
+                        delta={"reference": avg, "valueformat": ",.0f", "prefix": "vs avg PKR "},
+                        gauge={
+                            "axis": {"range": [0, axis_max]},
+                            "bar": {"color": "#FFFFFF", "thickness": 0.25},
+                            "steps": [
+                                {"range": [0, q1], "color": "rgba(45,212,191,0.55)"},
+                                {"range": [q1, q3], "color": "rgba(34,197,94,0.55)"},
+                                {"range": [q3, high], "color": "rgba(245,158,11,0.55)"},
+                                {"range": [high, axis_max], "color": "rgba(239,68,68,0.55)"},
+                            ],
+                            "threshold": {"line": {"color": ACCENT, "width": 4}, "value": avg},
+                        },
+                        title={"text": f"Position vs. {'same-fabric' if pool is same else 'overall'} market"},
+                    )
+                )
+                st.plotly_chart(style_fig(fig, 340), use_container_width=True)
+            with g2:
+                st.markdown(
+                    kpi_card("Market average", f"PKR {avg:,.0f}", f"{len(pool)} comparable products", TEAL),
+                    unsafe_allow_html=True,
+                )
+                st.write("")
+                st.markdown(
+                    kpi_card("Market range", f"{low:,.0f} – {high:,.0f}", "PKR, min to max", AMBER),
+                    unsafe_allow_html=True,
+                )
+
+        st.markdown('<div class="section-title">AI verdict</div>', unsafe_allow_html=True)
+        with st.container(border=True):
+            st.markdown(verdict)
+
+
+with tab_hist:
+    st.markdown('<div class="section-title">Historical Price Trend</div>', unsafe_allow_html=True)
+    try:
+        init_db()
+        tracked = get_tracked_products()
+
+        if not tracked:
+            st.info("No tracked products in the database yet. Run an analysis first.")
+        else:
+            options = {f"{b} — {n}": (b, n) for b, n in tracked}
+            label = st.selectbox("Select a product", list(options.keys()))
+            brand_name, prod_name = options[label]
+            rows = get_product_history(brand_name, prod_name)
+
+            if len(rows) < 2:
+                st.info("This product has only one record. Run the analysis again later to see a trend.")
+            else:
+                hist = pd.DataFrame(rows, columns=["Date", "Price"])
+                hist["Date"] = pd.to_datetime(hist["Date"], errors="coerce")
+                first, last = hist["Price"].iloc[0], hist["Price"].iloc[-1]
+                change = (last - first) / first * 100 if first else 0.0
+
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("First recorded", f"PKR {first:,.0f}")
+                m2.metric("Latest", f"PKR {last:,.0f}", f"{change:.1f}%")
+                m3.metric("Lowest", f"PKR {hist['Price'].min():,.0f}")
+                m4.metric("Highest", f"PKR {hist['Price'].max():,.0f}")
+
+                fig = px.line(hist, x="Date", y="Price", markers=True, title=f"{label}")
+                fig.update_traces(line=dict(color=ACCENT, width=3), marker=dict(size=9))
+                fig.update_layout(xaxis_title=None, yaxis_title="PKR")
+                st.plotly_chart(style_fig(fig, 420), use_container_width=True)
+    except Exception as exc:
+        st.error(f"Could not load history: {exc}")
+
+st.divider()
+st.caption("MarketWatch AI · Olostep · Google Gemini · PostgreSQL · Streamlit")
