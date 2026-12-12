@@ -33,7 +33,6 @@ def extract_products(markdown_text, brand_name):
     )
     return response.parsed
 
-# Sirf tab chalega jab aap seedha 'python analyzer.py' run karengi
 if __name__ == "__main__":
     from scraper import scrape_competitor
     raw_data = scrape_competitor("https://pk.khaadi.com/new-in/")
