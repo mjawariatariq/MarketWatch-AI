@@ -1,4 +1,4 @@
-# 📊 MarketWatch AI — Multi-Brand Competitor Intelligence
+# MarketWatch AI — Multi-Brand Competitor Intelligence
 
 MarketWatch AI is a competitor price-intelligence dashboard for Pakistani fashion brands. It scrapes **live** product pages for your own brand and your competitors, uses a Gemini LLM to turn the raw page content into structured product data, stores every observation in PostgreSQL to build a real price history, matches your products against competitor products, and generates AI pricing strategy and what-if price simulations through a Streamlit interface.
 
