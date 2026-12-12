@@ -101,7 +101,6 @@ def save_and_compare(brand: str, product: Product):
     }
 
 
-# Naya Function 1: Dropdown ke liye saare unique products nikalna
 def get_tracked_products():
     conn = get_connection()
     cursor = conn.cursor()
@@ -112,7 +111,6 @@ def get_tracked_products():
     return rows
 
 
-# Naya Function 2: Line chart ke liye kisi aik product ki history nikalna
 def get_product_history(brand: str, product_name: str):
     conn = get_connection()
     cursor = conn.cursor()
@@ -131,7 +129,6 @@ def get_product_history(brand: str, product_name: str):
     return rows
 
 
-# Optional Helper: Hackathon demo mein purani dates ka data dalne ke liye
 def seed_demo_history():
     conn = get_connection()
     cursor = conn.cursor()
