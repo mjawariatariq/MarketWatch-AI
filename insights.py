@@ -1,11 +1,12 @@
-import os
-from dotenv import load_dotenv
 from google import genai
 
-load_dotenv()
-client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+from config import get_secret
+
+# 1. Gemini Client setup
+client = genai.Client(api_key=get_secret("GEMINI_API_KEY"))
 
 
+# 2. Strategy Function
 def generate_insights(comparison_data: list, my_brand: str = "Brand A") -> str:
     if not comparison_data:
         return "Abhi analysis ke liye koi product data mojood nahi hai."
@@ -40,6 +41,7 @@ def generate_insights(comparison_data: list, my_brand: str = "Brand A") -> str:
     return response.text
 
 
+# 3. What-If Price Simulator Function
 def simulate_price(
     my_brand: str,
     product_name: str,
@@ -51,10 +53,12 @@ def simulate_price(
         avg_price = sum(item["new_price"] for item in market_data) / len(
             market_data
         )
-        market_summary = "\n".join([
-            f"- {i['brand']}: {i['product_name']} ({i['fabric']}) = {i['new_price']}"
-            for i in market_data[:10]
-        ])
+        market_summary = "\n".join(
+            [
+                f"- {i['brand']}: {i['product_name']} ({i['fabric']}) = {i['new_price']}"
+                for i in market_data[:10]
+            ]
+        )
     else:
         avg_price = my_price
         market_summary = "No live competitor data yet."
@@ -82,6 +86,7 @@ def simulate_price(
     return response.text
 
 
+# 4. Dummy Data Se Test Karein
 if __name__ == "__main__":
     sample_data = [
         {
