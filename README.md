@@ -1,6 +1,8 @@
 # 📊 MarketWatch AI — Multi-Brand Competitor Intelligence
 
-MarketWatch AI is a competitor price-intelligence dashboard for Pakistani fashion brands. It scrapes competitor product pages, uses a Gemini LLM to convert the raw page content into structured product data, stores every observation in PostgreSQL to build a price history, and generates AI-driven pricing strategy and what-if price simulations through a Streamlit interface.
+MarketWatch AI is a competitor price-intelligence dashboard for Pakistani fashion brands. It scrapes **live** product pages for your own brand and your competitors, uses a Gemini LLM to turn the raw page content into structured product data, stores every observation in PostgreSQL to build a real price history, matches your products against competitor products, and generates AI pricing strategy and what-if price simulations through a Streamlit interface.
+
+> **Real data only.** The app contains no demo or seed data. Everything on screen comes from a live scrape, and price history builds up with each analysis run.
 
 ---
 
@@ -16,7 +18,7 @@ MarketWatch AI is a competitor price-intelligence dashboard for Pakistani fashio
 8. [Environment Variables](#environment-variables)
 9. [Running the Application](#running-the-application)
 10. [Using the Dashboard](#using-the-dashboard)
-11. [Seeding Demo Data](#seeding-demo-data)
+11. [Data Quality Safeguards](#data-quality-safeguards)
 12. [Testing Individual Modules](#testing-individual-modules)
 13. [Configuration & Customization](#configuration--customization)
 14. [Known Limitations](#known-limitations)
@@ -30,26 +32,29 @@ MarketWatch AI is a competitor price-intelligence dashboard for Pakistani fashio
 
 | Feature | Description |
 |---|---|
-| **Multi-brand scraping** | Scrape product listing pages of multiple competitors (Khaadi, Sapphire, Limelight) in one run. |
-| **AI-based extraction** | Gemini converts unstructured markdown into validated, structured JSON (product name, fabric, current price, original price, discount %). |
+| **Your brand vs. competitors** | Enter your own brand name and collection URL. Your products are scraped with the same pipeline as the competitors and compared against them. |
+| **Six built-in competitors** | Khaadi, Sapphire, Limelight, Gul Ahmed, Junaid Jamshed and Sana Safinaz, plus an **Add custom competitor** option for any other collection URL. |
+| **Multi-page scraping** | A *Pages per brand* slider (1–5) scrapes `?page=N` listing pages and removes duplicate products. |
+| **AI extraction** | Gemini converts page markdown into validated JSON: product name, fabric, category, current price, original price and discount. Discounts are recalculated in Python rather than trusted from the model. |
+| **Category-aware matching** | Each of your products is matched with the closest competitor products (same category, similar fabric, name and price), so suits are compared with suits, not with dupattas or sweaters. |
+| **Head-to-Head tab** | KPI cards, average price by fabric, a *Compare category* filter and a matched-products table with a Cheaper / Similar / Costlier verdict. |
 | **Price history in PostgreSQL** | Every scrape is stored. The latest stored price is compared with the new price to calculate the change percentage. |
-| **Price-drop alert banner** | A red alert is displayed when any product's price has decreased, highlighting the biggest drop. |
-| **KPI cards** | Total products tracked, overall average price (PKR), and number of price drops found. |
-| **Comparison charts & table** | Brand-wise average price bar chart, product-wise old vs. new price chart, and a full comparison table. |
-| **Gemini AI strategy** | Three-section strategic recommendation: key price movements, fabric/category trends, and actionable steps for your brand. |
-| **What-If Price Simulator** | Enter your own product, fabric, and proposed price; Gemini returns a verdict (Overpriced / Competitive / Underpriced), a comparison against competitors, and a recommended launch price or discount. |
-| **Historical price trend** | Select any tracked product and view its price over time as a line chart. |
-| **Session persistence** | Analysis results are kept in `st.session_state`, so the simulator works without re-scraping. |
+| **Price-drop alert** | A red banner highlights the largest price drop since the previous scrape. |
+| **AI strategy** | Three-section English recommendation: key price movements, fabric/category trends and actionable steps, based on your products, the matches and the competitor data. |
+| **What-If Price Simulator** | Enter a product, fabric and proposed price. The gauge and the AI verdict use the same same-fabric market pool. |
+| **Historical price trend** | Pick any tracked product and see its price over time. |
+| **Scrape report** | If a brand returns no usable data, a collapsed *Scrape report* explains why and what to try. |
+| **Currency safeguards** | Brands whose prices come back in USD (or look too low to be PKR) are skipped instead of saving wrong data. |
 
 ---
 
 ## Tech Stack
 
-- **Frontend / UI:** [Streamlit](https://streamlit.io/)
+- **UI:** [Streamlit](https://streamlit.io/) with Plotly charts
 - **Web scraping:** [Olostep API](https://www.olostep.com/) (returns page content as markdown)
 - **LLM:** Google Gemini via the `google-genai` SDK (model: `gemini-3.1-flash-lite`)
-- **Structured output / validation:** Pydantic
-- **Database:** PostgreSQL via `psycopg2`
+- **Validation:** Pydantic
+- **Database:** PostgreSQL via `psycopg2` (local or cloud, e.g. Neon)
 - **Data handling:** pandas
 - **Configuration:** `python-dotenv`
 - **HTTP client:** `requests`
@@ -59,45 +64,50 @@ MarketWatch AI is a competitor price-intelligence dashboard for Pakistani fashio
 ## System Architecture
 
 ```
-┌──────────────┐    ┌───────────────┐    ┌────────────────┐    ┌──────────────────┐
-│  Streamlit   │───▶│  scraper.py   │───▶│  analyzer.py   │───▶│   database.py    │
-│  (app.py)    │    │  Olostep API  │    │  Gemini + JSON │    │  PostgreSQL      │
-│  UI & Control│    │  → markdown   │    │  → Product list│    │  save & compare  │
-└──────┬───────┘    └───────────────┘    └────────────────┘    └────────┬─────────┘
-       │                                                                │
-       │            ┌───────────────┐                                   │
-       └───────────▶│  insights.py  │◀──────────────────────────────────┘
-                    │ Gemini: AI    │      comparison results
-                    │ strategy &    │
-                    │ price sim.    │
-                    └───────────────┘
+┌──────────────┐   ┌──────────────┐   ┌───────────────┐   ┌────────────────┐
+│  Streamlit   │──▶│  scraper.py  │──▶│  analyzer.py  │──▶│  database.py   │
+│  (app.py)    │   │  Olostep     │   │  Gemini JSON  │   │  PostgreSQL    │
+│  UI & control│   │  → markdown  │   │  → products   │   │  save/compare  │
+└──────┬───────┘   └──────────────┘   └───────┬───────┘   └────────────────┘
+       │                                      │ match_products()
+       │            ┌──────────────┐          │ (your brand ↔ competitors)
+       └───────────▶│ insights.py  │◀─────────┘
+                    │ Gemini: AI   │
+                    │ strategy &   │
+                    │ simulator    │
+                    └──────────────┘
 ```
 
-### Pipeline (per selected brand)
+### Pipeline (per brand: each competitor, then your own brand)
 
-1. **Scrape** — `scrape_competitor(url)` sends the brand URL to Olostep and receives the page as markdown.
-2. **Extract** — `extract_products(markdown, brand)` sends up to the first 15,000 characters to Gemini, which returns up to 10 products as a validated `ProductList`.
-3. **Compare & store** — `save_and_compare(brand, product)` looks up the most recent stored price, calculates the percentage change, inserts the new record, and returns a comparison dictionary.
-4. **Visualize** — The UI builds a DataFrame from all results and renders alerts, KPIs, charts, and tables.
-5. **Advise** — `generate_insights(...)` sends the aggregated data to Gemini for strategic recommendations.
+1. **Scrape** — `scrape_competitor(url)` requests the page from Olostep (Pakistani IP, short wait for JavaScript to render). Pages 2…N use `?page=N`.
+2. **Currency check** — pages priced in USD are skipped (`detect_currency`).
+3. **Extract** — `extract_products(markdown, brand)` sends cleaned markdown (up to 60,000 characters per page) to Gemini and receives up to 25 validated products per page.
+4. **Plausibility check** — brands whose median price is below PKR 500 are skipped (`looks_non_pkr`).
+5. **Compare & store** — `save_and_compare(brand, product)` finds the latest stored price, calculates the change percentage, inserts the new row and returns a comparison dictionary.
+6. **Match** — `match_products(own, competitors)` links each of your products to its closest competitor products.
+7. **Advise** — `generate_insights(...)` sends your products, the matches and the competitor data to Gemini for the strategy.
 
 ---
 
 ## Project Structure
 
-> File names for `app.py`, `seed_history.py`, and `check_setup.py` are suggested names; rename them to match your repository. The module names `analyzer`, `database`, `insights`, and `scraper` are fixed by the import statements in the code.
-
 ```
 marketwatch-ai/
-├── app.py              # Streamlit dashboard (main entry point)
-├── scraper.py          # Olostep scraping client
-├── analyzer.py         # Gemini-based structured product extraction
-├── database.py         # PostgreSQL connection, schema, save/compare, history queries
-├── insights.py         # Gemini strategy generator and what-if price simulator
-├── seed_history.py     # Script to insert demo historical data
-├── check_setup.py      # Quick check that requests / dotenv / pydantic work
-├── requirements.txt    # Python dependencies
-├── .env                # Environment variables (never commit this file)
+├── .streamlit/
+│   └── config.toml         # Dark theme and colours
+├── assets/                 # Logos and icon (icon.png, logo_horizontal_*.png)
+├── app.py                  # Streamlit dashboard (main entry point)
+├── brand.py                # Embedded logo images (base64)
+├── scraper.py              # Olostep scraping client
+├── analyzer.py             # Gemini extraction, currency checks, product matching
+├── database.py             # PostgreSQL connection, schema, save/compare, history queries
+├── insights.py             # Gemini strategy generator and what-if simulator
+├── copy_to_cloud.py        # Optional: copy local history to a cloud PostgreSQL database
+├── test_setup.py           # Quick check that requests / dotenv / pydantic work
+├── requirements.txt        # Python dependencies
+├── .env                    # Environment variables (never commit this file)
+├── .gitignore
 └── README.md
 ```
 
@@ -106,46 +116,36 @@ marketwatch-ai/
 ## Module Reference
 
 ### `app.py` — Streamlit Dashboard
-- Configures the page (title, icon, wide layout).
-- Defines `BRAND_URLS`, the mapping of competitor names to listing-page URLs:
-  - Khaadi → `https://pk.khaadi.com/new-in/`
-  - Sapphire → `https://pk.sapphireonline.pk/collections/woman`
-  - Limelight → `https://www.limelight.pk/collections/women`
-- **Sidebar:** your brand name (default `Alkaram Studio`), competitor multiselect, and the **Start Analysis** button.
-- **Main pipeline:** runs scrape → extract → store/compare for each selected brand, then renders the alert banner, KPI cards, charts, table, and the Gemini strategy.
-- **What-If Simulator:** always visible; uses the last analysis stored in `st.session_state["market_data"]`.
-- **Historical Price Trend:** always visible; reads from PostgreSQL and draws a line chart once a product has more than one record.
+- **`BRAND_URLS`** — competitor name → listing-page URL (Khaadi, Sapphire, Limelight, Gul Ahmed, Junaid Jamshed, Sana Safinaz).
+- **Sidebar** — your brand name and URL, competitor multiselect, *Add custom competitor*, *Pages per brand* slider and the **Start Analysis** button.
+- **Pipeline** — `scrape_brand()` scrapes, checks currency, extracts and stores one brand; `run_pipeline()` runs it for every competitor and for your brand.
+- **Tabs** — Overview, Market Data, Head-to-Head, AI Strategy, Price Simulator, Price History.
+- **Scrape report** — a collapsed expander listing, in plain English, why any brand returned no data.
 
 ### `scraper.py`
-- `scrape_competitor(url)` — POSTs to `https://api.olostep.com/v1/scrapes` with `{"url_to_scrape": url, "formats": ["markdown"]}` using a Bearer token from `OLOSTEP_API_KEY`.
-- Returns the parsed JSON on HTTP 200, otherwise prints the error and returns `None`.
-- The app reads the content from `raw_data["result"]["markdown_content"]`.
+- `scrape_competitor(url, retries=2, wait_ms=4000)` — POSTs to `https://api.olostep.com/v1/scrapes` with `formats: ["markdown"]`, `country: "PK"` and a wait for JavaScript content. If the API rejects an optional parameter it retries without it.
+- Returns the parsed JSON on success, otherwise `None`. The app reads `raw["result"]["markdown_content"]`.
 
 ### `analyzer.py`
-- Defines `Product` and `ProductList` Pydantic models.
-- `extract_products(markdown_text, brand_name)` calls Gemini with `response_mime_type="application/json"` and `response_schema=ProductList`, so the output is schema-validated and available via `response.parsed`.
-- Input is truncated to the first 15,000 characters; the prompt requests up to 10 products.
-- Running `python analyzer.py` performs a standalone test on the Khaadi page.
+- `Product` / `ProductList` — Pydantic models (`product_name`, `fabric`, `category`, `current_price`, `original_price`, `discount_percent`).
+- `extract_products(markdown, brand, max_products=25)` — schema-constrained Gemini extraction. The prompt forbids inventing data. Results are de-duplicated, fabric names are normalised and discounts recalculated.
+- `detect_currency(markdown)` — returns `PKR`, `USD` or `UNKNOWN`.
+- `looks_non_pkr(products)` — `True` if the median price is below PKR 500.
+- `match_products(own, competitors, top_n=3)` — category-aware matching by fabric, name similarity and price proximity; returns the gap percentage and a Cheaper / Similar / Costlier verdict.
 
 ### `database.py`
-- `Product` — Pydantic model (`product_name`, `fabric`, `current_price`, `original_price`, `discount_percent`).
-- `get_connection()` — opens a PostgreSQL connection from environment variables.
-- `init_db()` — creates the `price_history` table if it does not exist.
-- `save_and_compare(brand, product)` — fetches the latest price for the brand/product pair, computes `change_percent = (new − old) / old × 100` (rounded to 1 decimal), inserts the new row, and returns the comparison dictionary. If there is no previous record, `old_price` equals the current price and `change_percent` is `0.0`.
-- `get_tracked_products()` — distinct `(brand, product_name)` pairs, used for the history dropdown.
-- `get_product_history(brand, product_name)` — `(scraped_at, price)` rows in insertion order, used for the line chart.
-- `seed_demo_history()` — optional helper to insert sample history for a demo.
+- `get_connection()` — uses `DATABASE_URL` if set, otherwise the `DB_*` variables.
+- `init_db()` — creates `price_history` if it does not exist.
+- `save_and_compare(brand, product)` — computes `change_percent = (new − old) / old × 100`, inserts the row and returns the comparison dictionary (including the product category).
+- `get_tracked_products()` / `get_product_history()` — feed the Price History tab.
+- `clear_history()` — deletes all saved history. Not exposed in the UI; use it only for manual maintenance.
 
 ### `insights.py`
-- `generate_insights(comparison_data, my_brand)` — builds a text summary of all products and asks Gemini (acting as a senior e-commerce pricing strategist) for three bullet-point sections: Key Price Movements, Fabric & Category Trend, and Actionable Strategy.
-- `simulate_price(my_brand, product_name, fabric, my_price, market_data)` — computes the market average and sends up to 10 competitor products to Gemini, which answers in three short points: Verdict, Comparison, Recommendation. If no market data is available, it falls back to a "No live competitor data yet" context.
-- Running `python insights.py` executes both functions on built-in dummy data.
+- `generate_insights(comparison_data, my_brand, my_data, matches)` — English strategy with three sections, grounded only in scraped data.
+- `simulate_price(my_brand, product_name, fabric, my_price, market_data)` — verdict, comparison and recommended launch price.
 
-### `seed_history.py`
-- Inserts three weeks of demo records for Khaadi and Sapphire products so that a live scrape immediately shows price drops and a visible trend line.
-
-### `check_setup.py`
-- Prints the installed versions of `requests` and `pydantic` and runs a small Pydantic model test to confirm the environment is working.
+### `copy_to_cloud.py`
+- Copies the local `price_history` table to a cloud database. Credentials come from `.env` (`DB_*` for local, `CLOUD_DATABASE_URL` for cloud); nothing is hardcoded.
 
 ---
 
@@ -156,21 +156,23 @@ Table: `price_history`
 | Column | Type | Description |
 |---|---|---|
 | `id` | `SERIAL PRIMARY KEY` | Auto-incrementing record ID (also used for ordering). |
-| `brand` | `TEXT` | Competitor brand name. |
+| `brand` | `TEXT` | Brand name (competitor or your own). |
 | `product_name` | `TEXT` | Product name as extracted. |
-| `fabric` | `TEXT` | Fabric type (e.g., Lawn, Khaddar, Jacquard). |
-| `price` | `FLOAT` | Current price at scrape time. |
+| `fabric` | `TEXT` | Fabric type (e.g. Lawn, Khaddar, Jacquard). |
+| `price` | `FLOAT` | Price in PKR at scrape time. |
 | `original_price` | `FLOAT` | Price before discount (may be `NULL`). |
 | `discount_percent` | `INTEGER` | Discount percentage (0 if none). |
 | `scraped_at` | `TEXT` | Timestamp in `YYYY-MM-DD HH:MM` format. |
+
+> The product `category` is used for matching and comparison within a session but is not stored in the table.
 
 ---
 
 ## Installation & Setup
 
 ### Prerequisites
-- Python 3.10 or higher (the code uses the `float | None` type syntax)
-- PostgreSQL installed and running locally (or a reachable remote instance)
+- Python 3.10 or higher
+- PostgreSQL (local, or a cloud instance such as Neon)
 - An [Olostep](https://www.olostep.com/) API key
 - A [Google Gemini](https://aistudio.google.com/) API key
 
@@ -192,23 +194,18 @@ source venv/bin/activate
 ```
 
 ### 3. Install dependencies
-The listed `requirements.txt` does not yet include every package the code imports. Make sure the following are installed:
-
 ```bash
-pip install requests python-dotenv pydantic google-genai olostep fastapi uvicorn
-pip install streamlit pandas psycopg2-binary
+pip install -r requirements.txt
 ```
 
-Recommended: add `streamlit`, `pandas`, and `psycopg2-binary` to `requirements.txt`, then install with `pip install -r requirements.txt`.
-
-### 4. Create the PostgreSQL database
+### 4. Create the database
 ```sql
 CREATE DATABASE marketwatch;
 ```
-The `price_history` table is created automatically on first run by `init_db()`.
+The `price_history` table is created automatically on the first run.
 
 ### 5. Configure environment variables
-Create a `.env` file in the project root (see the next section).
+Create a `.env` file in the project root (see below).
 
 ---
 
@@ -218,28 +215,30 @@ Create a `.env` file in the project root (see the next section).
 OLOSTEP_API_KEY=your_olostep_api_key
 GEMINI_API_KEY=your_gemini_api_key
 
-APP_NAME=MarketWatch AI
-DEBUG=True
-
+# Local PostgreSQL
 DB_HOST=localhost
 DB_NAME=marketwatch
 DB_USER=postgres
 DB_PASSWORD=your_postgres_password
 DB_PORT=5432
+
+# Optional: use a cloud database instead (takes priority over DB_*)
+# DATABASE_URL=postgresql://user:password@host/dbname?sslmode=require
+
+# Optional: only for copy_to_cloud.py
+# CLOUD_DATABASE_URL=postgresql://user:password@host/dbname?sslmode=require
 ```
 
 | Variable | Required | Description |
 |---|---|---|
 | `OLOSTEP_API_KEY` | Yes | Authenticates scraping requests. |
 | `GEMINI_API_KEY` | Yes | Authenticates Gemini requests. |
-| `DB_HOST` | No (default `localhost`) | PostgreSQL host. |
-| `DB_NAME` | No (default `marketwatch`) | Database name. Set this explicitly. |
-| `DB_USER` | No (default `postgres`) | Database user. |
-| `DB_PASSWORD` | Yes | Database password. |
-| `DB_PORT` | No (default `5432`) | Database port. |
-| `APP_NAME`, `DEBUG` | No | General settings, not currently used in the code. |
+| `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PORT` | No | Defaults: `localhost`, `marketwatch`, `postgres`, `5432`. |
+| `DB_PASSWORD` | Yes (local) | PostgreSQL password. |
+| `DATABASE_URL` | No | Full connection string; if set, the `DB_*` values are ignored. |
+| `CLOUD_DATABASE_URL` | Only for `copy_to_cloud.py` | Destination database for the copy script. |
 
-> ⚠️ Never commit `.env` to version control. Add it to `.gitignore`.
+> ⚠️ Never commit `.env` or any file containing a password or API key. `.env` is already listed in `.gitignore`.
 
 ---
 
@@ -255,41 +254,38 @@ The dashboard opens at `http://localhost:8501`.
 
 ## Using the Dashboard
 
-1. **Set your brand name** in the sidebar (default: `Alkaram Studio`).
-2. **Select competitors** from the multiselect (default: Khaadi and Sapphire).
-3. Click **🔍 Start Analysis**. For each brand, the app scrapes the page, extracts products, and saves them to PostgreSQL.
-4. Review the results:
-   - 🚨 **Price drop alert** (if any product became cheaper)
-   - **KPI cards** — total products, average price, price drops
-   - **Brand-wise average price** bar chart
-   - **Comparison table** of all products
-   - **Old vs. new price** chart
-   - **Gemini AI strategy** for your brand
-5. Use the **What-If Simulator**: enter a product name, fabric, and proposed price, then click **💡 Check Market Fit**.
-6. Scroll to **Historical Price Trend**, pick a product, and view its price line. A product needs at least two records for the chart to appear, so run the analysis again on a later date or seed demo data.
+1. **Enter your brand name and URL** in the sidebar. Use a *product listing* (collection) page, e.g. `https://yourbrand.com/collections/women`.
+2. **Select competitors** from the list, or add one with **Add custom competitor**.
+3. Choose **Pages per brand** (more pages = more products, but more scrape credits).
+4. Click **🔍 Start Analysis**. Every brand is scraped live and stored.
+5. Review the tabs:
+   - **Overview** — price-drop alert, KPIs, average price by brand, fabric mix, price spread and price movements.
+   - **Market Data** — all competitor products with filters and CSV download.
+   - **Head-to-Head** — your brand vs. competitors. Use **Compare category** (e.g. *3-Piece Suit*) for a like-for-like position; *All* mixes every product type.
+   - **AI Strategy** — written recommendations for your brand.
+   - **Price Simulator** — test a proposed price. Choose a fabric that matches your product name.
+   - **Price History** — price trend per product. A product needs at least two records, so run the analysis again on later days.
+6. If a brand is missing from the results, open the **Scrape report** below the banner to see why.
 
 ---
 
-## Seeding Demo Data
+## Data Quality Safeguards
 
-To demonstrate price drops and trend lines without waiting for real changes:
+Because competitor sites change currency by visitor location and layouts change often, the app protects the database:
 
-```bash
-python seed_history.py
-```
-
-This inserts earlier-dated records (28 Nov and 5 Dec 2026) for sample Khaadi and Sapphire products. The next live scrape will compare against these records. Note that the demo prices are small numbers (e.g., 65.0, 55.0), so the percentage changes against real PKR prices will look extreme; adjust the seed values to realistic PKR amounts for a believable demo.
-
-`database.py` also contains an optional `seed_demo_history()` function (commented out in `__main__`) that inserts three records for a single "Embroidered Lawn Suit".
+- **USD detection** — a page that shows more `$`/USD prices than PKR prices is skipped.
+- **Plausibility check** — a brand whose median price is below PKR 500 is skipped.
+- **Deduplication** — repeated products within one run are removed.
+- **No invented data** — the extraction prompt only allows information present on the page; missing fabrics become *Not Specified*.
+- **No demo data** — the app never writes sample records.
 
 ---
 
 ## Testing Individual Modules
 
 ```bash
-python check_setup.py     # Verify core libraries
-python scraper.py         # Scrape the Khaadi page (prints errors on failure)
-python analyzer.py        # Scrape + extract products from Khaadi
+python test_setup.py      # Verify core libraries
+python analyzer.py        # Scrape and extract products from the Khaadi page
 python database.py        # Create the table
 python insights.py        # Run strategy + simulator on dummy data
 ```
@@ -298,25 +294,25 @@ python insights.py        # Run strategy + simulator on dummy data
 
 ## Configuration & Customization
 
-- **Add a competitor:** add a new entry to `BRAND_URLS` in `app.py`. The multiselect updates automatically.
-- **Change the Gemini model:** edit the `model=` argument in `analyzer.py` and `insights.py`.
-- **Products per brand:** change "up to 10 products" in the prompt inside `analyzer.py`.
-- **Input size limit:** adjust `markdown_text[:15000]` in `analyzer.py`.
-- **Default brand / simulator values:** edit the `text_input`, `selectbox`, and `number_input` defaults in `app.py`.
-- **Language of AI output:** the prompts in `insights.py` are written in Roman Urdu; change the prompt language if English output is preferred.
+- **Add a competitor permanently:** add an entry to `BRAND_URLS` in `app.py`.
+- **Change the Gemini model:** edit the model name in `analyzer.py` and the `MODEL` constant in `insights.py`.
+- **Products per page / input size:** change `max_products` and `MAX_CHARS` in `analyzer.py`.
+- **Currency plausibility threshold:** change the `500` value in `looks_non_pkr()` in `analyzer.py`.
+- **Wait time for JavaScript pages:** change `wait_ms` in `scraper.py`.
+- **Theme:** edit `.streamlit/config.toml`.
 
 ---
 
 ## Known Limitations
 
-- **Single-page scrape:** only the first listing page of each brand is scraped, and only the first 15,000 characters are analyzed, so extraction covers a small subset of the catalog.
-- **Duplicate records:** every analysis run inserts new rows, even if the price has not changed, which can create repeated entries.
-- **Product matching by name:** history is matched on exact `brand + product_name`. If a brand renames a product or the LLM extracts a slightly different name, the history will not link.
-- **LLM extraction variability:** extracted fabric and prices depend on model output and page structure; website layout changes may reduce accuracy.
-- **`scraped_at` stored as text:** the timestamp is stored as `TEXT`, which limits date-based querying; a `TIMESTAMP` column is more suitable.
-- **Module-level test call in `scraper.py`:** the file executes a scrape of the Khaadi page at import time. This triggers an API call whenever `app.py` imports it. Wrap it in `if __name__ == "__main__":`.
-- **Duplicate `Product` model:** `Product` is defined in both `analyzer.py` and `database.py`; consider keeping a single shared definition.
-- **Connection handling:** each function opens and closes its own database connection; a connection pool would be more efficient at scale.
+- **Listing URLs matter:** the default URLs for Gul Ahmed, Junaid Jamshed and Sana Safinaz are best guesses. If a brand returns nothing, open its women/new-arrivals page in a browser and use that URL as a custom competitor.
+- **Currency by location:** some sites (e.g. Khaadi, Sana Safinaz) may still return USD prices; those brands are skipped and explained in the Scrape report.
+- **Pagination:** `?page=N` works on Shopify-style sites. Other sites may ignore it; scraping then stops when no new products appear.
+- **Extraction variability:** fabric, category and prices come from LLM output. The same product can occasionally be extracted with a different name or price on different runs, which can create false price changes. Treat a change as real only when it repeats.
+- **History needs time:** trends only appear after several runs on different days.
+- **Matching is approximate:** products are matched by category, fabric, name similarity and price, not by identical design.
+- **Duplicate rows:** every run inserts new rows even when the price is unchanged.
+- **`scraped_at` is text:** a `TIMESTAMP` column would be better for date queries.
 - **Scraping etiquette:** review each website's terms of service and robots policy before scraping at scale.
 
 ---
@@ -325,25 +321,25 @@ python insights.py        # Run strategy + simulator on dummy data
 
 | Problem | Likely cause / fix |
 |---|---|
-| `psycopg2.OperationalError` | PostgreSQL is not running, or `DB_*` values in `.env` are wrong. Make sure `DB_NAME` is set and the database exists. |
-| `ModuleNotFoundError: streamlit / pandas / psycopg2` | These packages are missing from `requirements.txt`; install them manually. |
-| "Data scrape nahi ho saka" | Invalid or missing `OLOSTEP_API_KEY`, quota exhausted, or the URL is blocked. Check the terminal for the printed status code. |
-| "Koi product extract nahi ho saka" | The scraped markdown did not contain product data, or the Gemini key or model name is invalid. |
-| Historical chart shows "sirf 1 record" | Only one record exists. Re-run the analysis later or use the seed script. |
-| Price-drop alert never appears | No previous record exists to compare against, or prices have not decreased. |
+| `ImportError: cannot import name ... from analyzer` | An old file is still in your folder. Replace `app.py`, `analyzer.py`, `scraper.py`, `database.py` and `insights.py` together. |
+| `psycopg2.OperationalError` | PostgreSQL is not running or the `DB_*` / `DATABASE_URL` values are wrong. |
+| `ModuleNotFoundError` | Run `pip install -r requirements.txt`. |
+| A brand is missing from the results | Open the **Scrape report**. Common causes: USD prices, a homepage URL instead of a listing page, an invalid Olostep key or exhausted quota. |
+| Prices look like 25–75 instead of thousands | The site returned USD. The safeguards skip these brands; remove old rows if you saved them earlier. |
+| Price History shows "only one record" | Run the analysis again on a later day. |
+| Head-to-Head position looks odd | Switch **Compare category** from *All* to a specific category such as *3-Piece Suit*. |
+| Simulator verdict looks off | Make sure the product name and the selected fabric agree, and that competitors have that fabric in the data. |
 
 ---
 
 ## Future Improvements
 
-- Pagination and multi-page scraping for full catalog coverage
-- Scheduled scraping (cron / APScheduler) for automatic daily tracking
+- Scheduled daily scraping (Task Scheduler / cron / APScheduler)
 - Email or WhatsApp alerts on significant price drops
-- Skip inserting a record when the price is unchanged
-- Fuzzy product matching to link renamed items
-- Migration to `TIMESTAMP` columns and a connection pool
-- Category-level analytics (fabric-wise price bands)
-- Export to CSV / PDF reports
+- Skip inserting a row when the price is unchanged
+- Store category in the database and use stable product URLs as identifiers
+- Migrate `scraped_at` to `TIMESTAMP` and add a connection pool
+- Export to PDF reports
 - Authentication and multi-user support
 - Docker setup for one-command deployment
 
